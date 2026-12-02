@@ -14,10 +14,11 @@ public class MainActivity extends Activity {
   static final String HOST = Uri.parse(APP_URL).getHost();
   WebView web;
   WebMessagePort nativePort;
+  int commandGeneration;
   java.util.Set<String> approved = new java.util.HashSet<String>();
   android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
 
-  void closeBridge() { if (nativePort != null) { nativePort.close(); nativePort = null; } if (PhoneService.instance != null) PhoneService.instance.halt(); }
+  void closeBridge() { commandGeneration++; approved.clear(); if (nativePort != null) { nativePort.close(); nativePort = null; } if (PhoneService.instance != null) PhoneService.instance.halt(); }
   boolean ownPage() { return APP_URL.equals(web.getUrl()) || (APP_URL + "/").equals(web.getUrl()); }
   void bridge() {
     if (!ownPage() || nativePort != null) return;
@@ -37,7 +38,7 @@ public class MainActivity extends Activity {
             if (source != nativePort || !ownPage()) return;
             try { org.json.JSONObject out = new org.json.JSONObject(); out.put("id",id); out.put("result",result); source.postMessage(new WebMessage(out.toString())); } catch (Exception e) {}
           };
-          if (action.equals("stop")) { if (PhoneService.instance != null) PhoneService.instance.halt(); reply.done(PhoneService.result(true,null)); }
+          if (action.equals("stop")) { commandGeneration++; if (PhoneService.instance != null) PhoneService.instance.halt(); reply.done(PhoneService.result(true,null)); }
           else if (action.equals("apps")) pickApps(reply);
           else if (action.equals("accessibility")) {
             new android.app.AlertDialog.Builder(MainActivity.this).setTitle("Optional YouTube screen access")
@@ -69,10 +70,12 @@ public class MainActivity extends Activity {
       }).setNegativeButton("Cancel",(d,w)->reply.done(PhoneService.result(false,"Declined."))).show();
   }
   void launch(String pkg, PhoneService.Reply reply) {
+    final int stamp = commandGeneration;
     Intent launch = approved.contains(pkg) ? getPackageManager().getLaunchIntentForPackage(pkg) : null;
     if(launch == null) { reply.done(PhoneService.result(false,"Choose this installed app in the phone app picker first.")); return; }
     new android.app.AlertDialog.Builder(this).setTitle("Open approved app?").setMessage(pkg + "\nYouTube screen actions are optional and require approval each time.")
       .setPositiveButton("Open", (d,w)-> {
+        if (stamp != commandGeneration || !ownPage()) { reply.done(PhoneService.result(false,"Launch cancelled by stop or navigation.")); return; }
         try { if(PhoneService.instance != null && PhonePolicy.screenAllowed(pkg)) PhoneService.instance.begin(); startActivity(launch); reply.done(PhoneService.result(false,"App launch requested; foreground state is not yet verified.")); }
         catch(Exception e) { reply.done(PhoneService.result(false,"App could not be opened.")); }
       }).setNegativeButton("Cancel",(d,w)->reply.done(PhoneService.result(false,"Declined."))).show();

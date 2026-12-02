@@ -21,7 +21,7 @@ export function AndroidControls({ onApps, onLog }: { onApps: (apps: AndroidApp[]
   async function choose() {
     setBusy(true);
     const r = await callAndroid("apps");
-    const parsed = appsSchema.safeParse(r.apps);
+    const parsed = appsSchema.safeParse(r["apps"]);
     if (r.ok && parsed.success) { setApps(parsed.data); onApps(parsed.data); onLog(`${parsed.data.length} Android launch targets approved on device`); setMessage(""); }
     else setMessage(r.reason ?? "No apps selected.");
     setBusy(false);

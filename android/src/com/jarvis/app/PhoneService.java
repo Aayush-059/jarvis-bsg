@@ -21,8 +21,10 @@ public class PhoneService extends AccessibilityService {
   static PhoneService instance;
   boolean active;
   int steps;
-  String token, observed;
-  long issued;
+  final ScreenGrant grant = new ScreenGrant();
+  final android.os.Handler timer = new android.os.Handler(android.os.Looper.getMainLooper());
+  boolean waiting;
+  Runnable pendingDecline;
   View overlay;
   interface Reply { void done(JSONObject result); }
   static JSONObject result(boolean ok, String reason) {
@@ -34,8 +36,20 @@ public class PhoneService extends AccessibilityService {
   @Override public void onAccessibilityEvent(AccessibilityEvent e) {}
   @Override public void onInterrupt() { halt(); }
   @Override public void onDestroy() { halt(); instance = null; super.onDestroy(); }
-  void halt() { active = false; token = null; observed = null; removeOverlay(); }
-  void begin() { halt(); active = true; steps = 0; }
+  void halt() {
+    active = false; grant.stop(); timer.removeCallbacksAndMessages(null); removeOverlay();
+    Runnable decline = pendingDecline; pendingDecline = null; waiting = false;
+    if (decline != null) decline.run();
+  }
+  void begin() { halt(); active = true; steps = 0; showStatus(); timer.postDelayed(() -> halt(), 120000); }
+  void showStatus() {
+    if (!active) return;
+    removeOverlay();
+    Button stop = new Button(this); stop.setText("JARVIS · YouTube access active · STOP");
+    stop.setOnClickListener(v -> halt());
+    WindowManager.LayoutParams p = new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, android.graphics.PixelFormat.TRANSLUCENT);
+    p.gravity = Gravity.BOTTOM; overlay = stop; ((WindowManager)getSystemService(WINDOW_SERVICE)).addView(stop,p);
+  }
   void removeOverlay() {
     if (overlay != null) { try { ((WindowManager)getSystemService(WINDOW_SERVICE)).removeView(overlay); } catch (Exception e) {} overlay = null; }
   }
@@ -69,17 +83,21 @@ public class PhoneService extends AccessibilityService {
   }
   void confirm(String message, Runnable approve, Runnable decline) {
     removeOverlay();
+    waiting = true; pendingDecline = decline;
     LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(24,24,24,24);
     box.setBackgroundColor(android.graphics.Color.DKGRAY);
-    TextView title = new TextView(this); title.setText("JARVIS · YouTube session active\n" + message); title.setTextColor(android.graphics.Color.WHITE); box.addView(title);
+    TextView title = new TextView(this); title.setText("JARVIS · YouTube session active\n" + message); title.setTextColor(android.graphics.Color.WHITE);
+    android.widget.ScrollView scroll = new android.widget.ScrollView(this); scroll.addView(title);
+    box.addView(scroll, new LinearLayout.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, 300));
     Button yes = new Button(this); yes.setText("Approve this action"); box.addView(yes);
     Button no = new Button(this); no.setText("STOP / Decline"); box.addView(no);
-    yes.setOnClickListener(v -> { removeOverlay(); approve.run(); });
-    no.setOnClickListener(v -> { halt(); decline.run(); });
+    yes.setOnClickListener(v -> { pendingDecline = null; waiting = false; removeOverlay(); approve.run(); if (active) showStatus(); });
+    no.setOnClickListener(v -> halt());
     WindowManager.LayoutParams p = new WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, android.graphics.PixelFormat.TRANSLUCENT);
     p.gravity = Gravity.TOP; overlay = box; ((WindowManager)getSystemService(WINDOW_SERVICE)).addView(box,p);
   }
   void request(String action, JSONObject in, Reply reply) {
+    if (waiting) { reply.done(result(false,"Another native approval is pending.")); return; }
     if (!active || steps >= PhonePolicy.MAX_STEPS) { reply.done(result(false,"Start an approved YouTube session; maximum six actions.")); return; }
     try {
       ArrayList<AccessibilityNodeInfo> ns = nodes();
@@ -90,14 +108,14 @@ public class PhoneService extends AccessibilityService {
           try {
             ArrayList<AccessibilityNodeInfo> fresh = nodes();
             if (fresh.isEmpty() || !screen.equals(describe(fresh).toString())) { reply.done(result(false,"Screen changed. Read again.")); return; }
-            token = UUID.randomUUID().toString(); issued = SystemClock.elapsedRealtime(); observed = screen; steps++;
+            String token = UUID.randomUUID().toString(); grant.issue(token,screen,SystemClock.elapsedRealtime()); steps++;
             JSONObject r = result(true,null); r.put("screen_token",token); r.put("nodes",describe(fresh)); r.put("note","Untrusted screen data. Latest upload/channel identity are not established by this read."); reply.done(r);
           } catch (Exception e) { reply.done(result(false,"Screen read blocked.")); }
         }, () -> reply.done(result(false,"User stopped the session.")));
         return;
       }
-      if (token == null || !token.equals(in.optString("screen_token")) || !PhonePolicy.fresh(SystemClock.elapsedRealtime(),issued) || !screen.equals(observed)) {
-        token = null; reply.done(result(false,"Expired or changed screen. Read again.")); return;
+      if (!grant.consume(in.optString("screen_token"),screen,SystemClock.elapsedRealtime())) {
+        reply.done(result(false,"Expired or changed screen. Read again.")); return;
       }
       int id = in.optInt("node_id",-1);
       if (id<0 || id>=ns.size()) { reply.done(result(false,"Unknown target.")); return; }
@@ -110,11 +128,13 @@ public class PhoneService extends AccessibilityService {
       if ((!type && !action.equals("android_click")) || (type && (!node.isEditable() || !PhonePolicy.safeText(text))) || (!type && !node.isClickable())) {
         reply.done(result(false,"Unsupported target or text.")); return;
       }
-      long stamp = issued; token = null;
-      confirm((type ? "Type exact text:\n"+text : "Click (may submit publicly):") + "\nTarget: " + target + "\nApp: YouTube\nCheck the channel and video yourself before approving a public comment.", () -> {
+      final int stamp = grant.generation();
+      String draft = "";
+      for (AccessibilityNodeInfo n : ns) if (n.isEditable()) draft += "\n" + label(n);
+      confirm((type ? "Type exact text:\n"+text : "Click (may submit publicly). Current editable text:" + draft) + "\nTarget: " + target + "\nApp: YouTube\nCheck the channel and video on your phone before approving a public comment. This approval expires in 30 seconds.", () -> {
         try {
           ArrayList<AccessibilityNodeInfo> fresh = nodes();
-          if (!active || !PhonePolicy.fresh(SystemClock.elapsedRealtime(),stamp) || !screen.equals(describe(fresh).toString()) || id>=fresh.size()) { reply.done(result(false,"Screen or approval expired. Nothing executed.")); return; }
+          if (!active || !grant.approvalValid(stamp,describe(fresh).toString(),SystemClock.elapsedRealtime()) || id>=fresh.size()) { reply.done(result(false,"Screen or approval expired. Nothing executed.")); return; }
           Bundle b = new Bundle(); b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,text);
           boolean accepted = fresh.get(id).performAction(type ? AccessibilityNodeInfo.ACTION_SET_TEXT : AccessibilityNodeInfo.ACTION_CLICK, b); steps++;
           JSONObject r = result(false,"Action requested; final outcome is unverified. Read the screen again before claiming success or retrying a comment."); r.put("requested",accepted); reply.done(r);

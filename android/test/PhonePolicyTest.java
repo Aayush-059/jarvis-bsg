@@ -12,6 +12,22 @@ public final class PhonePolicyTest {
     check(PhonePolicy.safeText("hello"));
     check(!PhonePolicy.safeText("hi\n"));
     check(!PhonePolicy.safeText(new String(new char[501]).replace('\0', 'a')));
+    ScreenGrant grant = new ScreenGrant();
+    grant.issue("one", "screen-a", 0);
+    check(!grant.consume("one", "screen-b", 1));
+    check(!grant.consume("one", "screen-a", 2));
+    grant.issue("two", "screen-a", 0);
+    check(grant.consume("two", "screen-a", 1));
+    check(!grant.consume("two", "screen-a", 2));
+    grant.issue("three", "screen-a", 0);
+    check(!grant.consume("three", "screen-a", 30000));
+    grant.issue("four", "screen-a", 0);
+    int generation = grant.generation();
+    check(grant.consume("four", "screen-a", 1));
+    check(grant.approvalValid(generation, "screen-a", 2));
+    check(!grant.approvalValid(generation, "screen-b", 2));
+    grant.stop();
+    check(!grant.approvalValid(generation, "screen-a", 3));
     System.out.println("Native policy checks passed");
   }
 }
