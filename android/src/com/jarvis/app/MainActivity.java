@@ -46,7 +46,10 @@ public class MainActivity extends Activity {
               .setPositiveButton("Open Android settings", (d,w) -> { startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)); reply.done(PhoneService.result(false,"Enable JARVIS, return, then approve a YouTube launch.")); })
               .setNegativeButton("Cancel", (d,w) -> reply.done(PhoneService.result(false,"Declined."))).show();
           }
-          else if (action.equals("android_open_app")) launch(in.optString("package_name"),reply);
+          else if (action.equals("android_open_app")) {
+            if (!in.optString("target").isEmpty()) openByName(in.optString("target"), reply);
+            else launch(in.optString("package_name"),reply);
+          }
           else if (action.equals("android_read_screen") || action.equals("android_click") || action.equals("android_type")) {
             if (PhoneService.instance == null) reply.done(PhoneService.result(false,"Optional accessibility service is off."));
             else PhoneService.instance.request(action,in,reply);
@@ -79,6 +82,75 @@ public class MainActivity extends Activity {
         try { if(PhoneService.instance != null && PhonePolicy.screenAllowed(pkg)) PhoneService.instance.begin(); startActivity(launch); reply.done(PhoneService.result(false,"App launch requested; foreground state is not yet verified.")); }
         catch(Exception e) { reply.done(PhoneService.result(false,"App could not be opened.")); }
       }).setNegativeButton("Cancel",(d,w)->reply.done(PhoneService.result(false,"Declined."))).show();
+  }
+
+  void openByName(String name, PhoneService.Reply reply) {
+    if (name.length() > 200 || AppOpeningPolicy.normalize(name).isEmpty()) { reply.done(PhoneService.result(false,"Invalid app name.")); return; }
+    org.json.JSONObject destination = null;
+    try (java.io.InputStream stream = getAssets().open("app-destinations.json")) {
+      java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+      byte[] buffer = new byte[4096]; int count;
+      while ((count = stream.read(buffer)) != -1) bytes.write(buffer,0,count);
+      org.json.JSONArray catalog = new org.json.JSONArray(bytes.toString("UTF-8"));
+      for (int i=0; i<catalog.length(); i++) {
+        org.json.JSONObject item = catalog.getJSONObject(i);
+        boolean match = AppOpeningPolicy.matches(name,item.getString("id")) || AppOpeningPolicy.matches(name,item.getString("label"));
+        org.json.JSONArray aliases = item.getJSONArray("aliases");
+        for (int j=0; j<aliases.length(); j++) match |= AppOpeningPolicy.matches(name,aliases.getString(j));
+        if (match) { destination = item; break; }
+      }
+    } catch(Exception e) { reply.done(PhoneService.result(false,"Official app catalog unavailable. Nothing opened.")); return; }
+    java.util.Set<String> packages = new java.util.HashSet<>();
+    try { if (destination != null) { org.json.JSONArray list = destination.getJSONArray("packages"); for(int i=0;i<list.length();i++) packages.add(list.getString(i)); } } catch(Exception e) { return; }
+    java.util.ArrayList<android.content.pm.ResolveInfo> matches = new java.util.ArrayList<>();
+    java.util.Set<String> seen = new java.util.HashSet<>();
+    for (android.content.pm.ResolveInfo app : getPackageManager().queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)) {
+      String pkg = app.activityInfo.packageName;
+      if (pkg.equals(getPackageName()) || pkg.equals("com.android.settings")) continue;
+      if ((packages.contains(pkg) || AppOpeningPolicy.matches(name,app.loadLabel(getPackageManager()).toString())) && seen.add(pkg)) matches.add(app);
+    }
+    if (matches.size() == 1) { confirmNamedLaunch(matches.get(0),reply); return; }
+    if (matches.size() > 1) {
+      final int stamp = commandGeneration;
+      String[] labels = new String[matches.size()];
+      for(int i=0;i<labels.length;i++) labels[i]=matches.get(i).loadLabel(getPackageManager()) + " (" + matches.get(i).activityInfo.packageName + ")";
+      new android.app.AlertDialog.Builder(this).setTitle("Which installed app?").setItems(labels,(d,i)-> {
+        if(stamp != commandGeneration || !ownPage()) { reply.done(PhoneService.result(false,"Request stopped.")); return; }
+        confirmNamedLaunch(matches.get(i),reply);
+      }).setNegativeButton("Cancel",(d,w)->reply.done(PhoneService.result(false,"Declined."))).setOnCancelListener(d->reply.done(PhoneService.result(false,"Declined."))).show();
+      return;
+    }
+    if (destination == null) { reply.done(PhoneService.result(false,"No matching installed app or known official website. Check the app name; no website was guessed.")); return; }
+    final String url = destination.optString("url"), label = destination.optString("label");
+    final int stamp = commandGeneration;
+    new android.app.AlertDialog.Builder(this).setTitle("App not installed — open website?").setMessage(label + "\n" + url + "\nOpens in your browser. This does not connect an account or run mobile gameplay.")
+      .setPositiveButton("Open website",(d,w)-> {
+        if(stamp != commandGeneration || !ownPage()) { reply.done(PhoneService.result(false,"Request stopped.")); return; }
+        try {
+          // Choose a real browser explicitly so Android cannot redirect into an app link.
+          Intent browser = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER);
+          android.content.pm.ResolveInfo resolved = getPackageManager().resolveActivity(browser,PackageManager.MATCH_DEFAULT_ONLY);
+          if(resolved == null || resolved.activityInfo == null || resolved.activityInfo.packageName.equals("android")) { reply.done(PhoneService.result(false,"Set a default browser on your phone, then try again.")); return; }
+          Intent view = new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(resolved.activityInfo.packageName);
+          startActivity(view);
+          org.json.JSONObject result = PhoneService.result(false,"Official website launch requested; browser page is not verified."); result.put("requested",true); result.put("opened",url); result.put("mode","website"); reply.done(result);
+        } catch(Exception e) { reply.done(PhoneService.result(false,"Browser could not be opened. Nothing verified.")); }
+      }).setNegativeButton("Cancel",(d,w)->reply.done(PhoneService.result(false,"Declined."))).setOnCancelListener(d->reply.done(PhoneService.result(false,"Declined."))).show();
+  }
+  void confirmNamedLaunch(android.content.pm.ResolveInfo app, PhoneService.Reply reply) {
+    final String pkg = app.activityInfo.packageName;
+    final int stamp = commandGeneration;
+    new android.app.AlertDialog.Builder(this).setTitle("Open installed app?").setMessage(app.loadLabel(getPackageManager()) + "\n" + pkg)
+      .setPositiveButton("Open",(d,w)-> {
+        if(stamp != commandGeneration || !ownPage()) { reply.done(PhoneService.result(false,"Request stopped.")); return; }
+        try {
+          Intent intent = getPackageManager().getLaunchIntentForPackage(pkg);
+          if(intent == null) { reply.done(PhoneService.result(false,"App is no longer installed. Ask again to check website fallback.")); return; }
+          if(PhoneService.instance != null && PhonePolicy.screenAllowed(pkg)) PhoneService.instance.begin();
+          startActivity(intent);
+          org.json.JSONObject result = PhoneService.result(false,"Installed app launch requested; foreground state is not verified."); result.put("requested",true); result.put("mode","app"); result.put("package_name",pkg); reply.done(result);
+        } catch(Exception e) { reply.done(PhoneService.result(false,"App could not be opened.")); }
+      }).setNegativeButton("Cancel",(d,w)->reply.done(PhoneService.result(false,"Declined."))).setOnCancelListener(d->reply.done(PhoneService.result(false,"Declined."))).show();
   }
 
   @Override protected void onCreate(Bundle b) {

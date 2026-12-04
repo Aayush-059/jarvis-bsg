@@ -1,3 +1,8 @@
+# Current Android release
+- [x] Add name-based phone app opening with approved official website fallback, including a shared text/voice command path and honest launch results; Android source version 1.5.
+- [x] Validate 72 app tests, Android Java compilation/native policy checks, generated 55-site catalog, and signed-in typed command → approval → simulated native response → log readback; level-3 rejection and decline verified, no browser runtime errors, latest preview build OK.
+- [ ] Deliver/activate Android 1.5 on phones (blocked: matching APK signing/package release and web publication not performed; installed older APKs do not gain new native behavior). Actual microphone, installed-app detection, default-browser fallback, and foreground launch readback require a real Android device.
+
 # JARVIS additions
 - [x] Add experimental Android installed-app picker, approved launches, exact-origin native bridge, optional YouTube accessibility read/click/type, native action confirmation, single-use 30-second screen grants, six-action bounds, session timeout and visible STOP. No unrestricted phone access.
 - [x] Validate Android foundation: 65 app tests passed, native policy/grant tests passed, Android compilation and APK v2/v3 signature verified; signed-in UI app selection/audit checked with explicitly simulated native replies and phone-width controls inspected; latest build OK.

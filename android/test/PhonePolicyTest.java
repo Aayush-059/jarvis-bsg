@@ -2,6 +2,10 @@ package com.jarvis.app;
 public final class PhonePolicyTest {
   static void check(boolean value) { if (!value) throw new AssertionError(); }
   public static void main(String[] args) {
+    check(AppOpeningPolicy.matches("YouTube", "YouTube"));
+    check(AppOpeningPolicy.matches("my app", "My-App"));
+    check(!AppOpeningPolicy.matches("YouTube", "YouTube Fake"));
+    check(!AppOpeningPolicy.matches("", ""));
     check(PhonePolicy.screenAllowed("com.google.android.youtube"));
     check(!PhonePolicy.screenAllowed("com.android.settings"));
     check(!PhonePolicy.screenAllowed("com.game.example"));

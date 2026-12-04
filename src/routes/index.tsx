@@ -33,7 +33,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { AuthScreen } from "@/components/AuthScreen";
 import { ServiceDirectory } from "@/components/ServiceDirectory";
 import { AndroidControls, type AndroidApp } from "@/components/AndroidControls";
-import { callAndroid, connectAndroid } from "@/lib/jarvis/android-client";
+import { androidAvailable, callAndroid, connectAndroid } from "@/lib/jarvis/android-client";
+import { parseAppOpenCommand } from "@/lib/jarvis/app-opening";
 
 async function authHeaders(): Promise<Record<string, string>> {
   const { data } = await supabase.auth.getSession();
@@ -69,7 +70,7 @@ export const Route = createFileRoute("/")({
 
 const CLIENT_TOOLS: ToolName[] = ["save_memory", "delete_memory", "open_website", "draft_message", ...PC_TOOLS, ...ANDROID_TOOLS];
 type ToolInput = { package_name?: string; node_id?: number; target?: string; content?: string; category?: string; id?: string; channel?: string; to?: string; subject?: string; body?: string; summary?: string; start?: string; end?: string; description?: string; timeZone?: string; app?: string; path?: string; query?: string; reason?: string; x?: number; y?: number; text?: string; screen_token?: string };
-type Pending = { toolCallId: string; tool: ToolName; input: ToolInput; diff?: string };
+type Pending = { toolCallId: string; tool: ToolName; input: ToolInput; diff?: string; local?: boolean };
 type Phase = "IDLE" | "LISTENING" | "PROCESSING" | "AWAITING APPROVAL" | "SPEAKING";
 
 function textOf(m: UIMessage) {
@@ -103,6 +104,7 @@ function Jarvis({ userId, email }: { userId: string; email?: string | undefined 
         memories: storeRef.current.memories.map((m) => ({ id: m.id, content: m.content })),
         summary: storeRef.current.summary || undefined,
         androidApps: androidApps.current,
+        androidConnected: androidAvailable(),
       }),
     }),
     sendAutomaticallyWhen: (o) => {
@@ -133,6 +135,10 @@ function Jarvis({ userId, email }: { userId: string; email?: string | undefined 
 
   function output(p: Pending, out: Record<string, unknown>, status: "executed" | "denied" | "rejected" | "failed", detail: string) {
     store.log({ tool: p.tool, input: p.input, status, detail });
+    if (p.local) {
+      setMessages(previous => [...previous, { id: crypto.randomUUID(), role: "assistant", parts: [{ type: "text", text: String(out["reason"] ?? detail) }] }]);
+      return;
+    }
     addToolOutput({ tool: p.tool as never, toolCallId: p.toolCallId, output: out as never });
   }
 
@@ -220,7 +226,7 @@ function Jarvis({ userId, email }: { userId: string; email?: string | undefined 
     const s = storeRef.current;
     if (halted.current || !isToolAllowed(p.tool, s.level)) return output(p, { ok: false, reason: "Action stopped or permission changed." }, "rejected", "Permission recheck rejected action");
     if (ANDROID_TOOLS.includes(p.tool)) {
-      if (p.tool === "android_open_app" && !androidApps.current.some(a => a.package_name === p.input.package_name)) return output(p, { ok: false, reason: "Select this app on the Android device first." }, "rejected", "Unapproved Android app");
+      if (p.tool === "android_open_app" && !p.input.target && !androidApps.current.some(a => a.package_name === p.input.package_name)) return output(p, { ok: false, reason: "Select this app on the Android device first." }, "rejected", "Unapproved Android app");
       return void callAndroid(p.tool, p.input).then(r => {
         if (halted.current) return;
         output(p, r, r.ok ? "executed" : "failed", r.ok ? `${p.tool}: device result received` : r.reason ?? "Android result unverified");
@@ -266,6 +272,13 @@ function Jarvis({ userId, email }: { userId: string; email?: string | undefined 
     halted.current = false;
     roundTrips.current = 0;
     voice.silence();
+    const appName = androidAvailable() ? parseAppOpenCommand(t) : undefined;
+    if (appName) {
+      setMessages(previous => [...previous, { id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text: t }] }]);
+      handleToolCall({ toolCallId: crypto.randomUUID(), tool: "android_open_app", input: { target: appName }, local: true });
+      setInput("");
+      return;
+    }
     sendMessage({ text: t });
     setInput("");
     inputRef.current?.focus();
