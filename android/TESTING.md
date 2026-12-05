@@ -14,7 +14,7 @@ This is a test release, not universal phone control. It opens the published JARV
 - Other apps' screen access, passwords and sensitive actions remain blocked.
 
 ## Checked
-- Version 1.5: 72 web tests passed; Android Java sources compiled against API 34 and native name/policy tests passed; generated catalog contains 55 approved official sites. Signed-in standalone opening, web approval, log readback, level-3 rejection and decline checked with simulated native responses; no browser runtime errors. No version 1.5 APK has been signed or delivered in this update.
+- Version 1.5: 72 web tests passed; Android Java sources compiled against API 34 and native name/policy tests passed; generated catalog contains 55 approved official sites. Signed-in standalone opening, web approval, log readback, level-3 rejection and decline checked with simulated native responses; no browser runtime errors. JARVIS_v6.apk compiled, signed with a new temporary external key, and delivered December 4, 2026; v2/v3 signatures, archive integrity, current site address and packaged catalog verified. Native safety tests rerun successfully. Matching web changes still need separate publication; real-phone execution remains untested.
 - 65 app tests, native PhonePolicy/ScreenGrant checks, Java compilation and APK signature verification.
 - Signed-in web controls and audit readback with explicitly simulated native replies; mobile-width layout inspected.
 
