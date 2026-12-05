@@ -14,14 +14,22 @@ public class MainActivity extends Activity {
   static final String HOST = Uri.parse(APP_URL).getHost();
   WebView web;
   WebMessagePort nativePort;
+  final BridgeState bridgeState = new BridgeState();
+  final Runnable bridgeRetry = new Runnable() {
+    @Override public void run() {
+      if (bridgeState.shouldOffer(ownPage())) bridge();
+      handler.postDelayed(this, 2000);
+    }
+  };
   int commandGeneration;
   java.util.Set<String> approved = new java.util.HashSet<String>();
   android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
 
-  void closeBridge() { commandGeneration++; approved.clear(); if (nativePort != null) { nativePort.close(); nativePort = null; } if (PhoneService.instance != null) PhoneService.instance.halt(); }
+  void closeBridge() { commandGeneration++; bridgeState.reset(); approved.clear(); if (nativePort != null) { nativePort.close(); nativePort = null; } if (PhoneService.instance != null) PhoneService.instance.halt(); }
   boolean ownPage() { return APP_URL.equals(web.getUrl()) || (APP_URL + "/").equals(web.getUrl()); }
   void bridge() {
-    if (!ownPage() || nativePort != null) return;
+    if (!bridgeState.shouldOffer(ownPage())) return;
+    if (nativePort != null) nativePort.close();
     WebMessagePort[] ports = web.createWebMessageChannel();
     nativePort = ports[0];
     final WebMessagePort source = nativePort;
@@ -34,11 +42,12 @@ public class MainActivity extends Activity {
           String id = r.getString("id"), action = r.getString("action");
           org.json.JSONObject in = r.getJSONObject("input");
           if (id.length() > 80) return;
+          bridgeState.received();
           PhoneService.Reply reply = result -> {
             if (source != nativePort || !ownPage()) return;
             try { org.json.JSONObject out = new org.json.JSONObject(); out.put("id",id); out.put("result",result); source.postMessage(new WebMessage(out.toString())); } catch (Exception e) {}
           };
-          if (action.equals("stop")) { commandGeneration++; if (PhoneService.instance != null) PhoneService.instance.halt(); reply.done(PhoneService.result(true,null)); }
+          if (action.equals("stop")) { commandGeneration++; if (PhoneService.instance != null) PhoneService.instance.halt(); reply.done(PhoneService.result(true,null)); bridgeState.reset(); }
           else if (action.equals("apps")) pickApps(reply);
           else if (action.equals("accessibility")) {
             new android.app.AlertDialog.Builder(MainActivity.this).setTitle("Optional YouTube screen access")
@@ -144,8 +153,12 @@ public class MainActivity extends Activity {
       .setPositiveButton("Open",(d,w)-> {
         if(stamp != commandGeneration || !ownPage()) { reply.done(PhoneService.result(false,"Request stopped.")); return; }
         try {
-          Intent intent = getPackageManager().getLaunchIntentForPackage(pkg);
-          if(intent == null) { reply.done(PhoneService.result(false,"App is no longer installed. Ask again to check website fallback.")); return; }
+          // Use the exact launcher selected from the installed-app query, not a second
+          // package-level resolution that can select a different activity or fail.
+          android.content.ComponentName component = new android.content.ComponentName(pkg, app.activityInfo.name);
+          android.content.pm.ActivityInfo current = getPackageManager().getActivityInfo(component, 0);
+          if(!current.enabled || !current.applicationInfo.enabled || !current.exported) { reply.done(PhoneService.result(false,"This installed app is disabled or unavailable to JARVIS in this phone profile.")); return; }
+          Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
           if(PhoneService.instance != null && PhonePolicy.screenAllowed(pkg)) PhoneService.instance.begin();
           startActivity(intent);
           org.json.JSONObject result = PhoneService.result(false,"Installed app launch requested; foreground state is not verified."); result.put("requested",true); result.put("mode","app"); result.put("package_name",pkg); reply.done(result);
@@ -190,6 +203,7 @@ public class MainActivity extends Activity {
       }
     });
     setContentView(web);
+    handler.post(bridgeRetry);
     if (b != null) web.restoreState(b); else web.loadUrl(APP_URL);
   }
   @Override protected void onSaveInstanceState(Bundle o) { super.onSaveInstanceState(o); web.saveState(o); }

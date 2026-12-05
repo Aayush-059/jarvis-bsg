@@ -1,4 +1,6 @@
 # Current Android release
+- [ ] Build and share Android 1.6 with late-sign-in bridge retries and exact installed-launcher targeting; verify native regression checks, web safety tests, APK signature and published controls.
+- [ ] Verify the reported installed-app failure on the user's phone (blocked: app name/error details and a real Android device are not available here).
 - [x] Add name-based phone app opening with approved official website fallback, including a shared text/voice command path and honest launch results; Android source version 1.5.
 - [x] Validate 72 app tests, Android Java compilation/native policy checks, generated 55-site catalog, and signed-in typed command → approval → simulated native response → log readback; level-3 rejection and decline verified, no browser runtime errors, latest preview build OK.
 - [x] Build and deliver Android 1.5 as JARVIS_v6.apk: Java compilation, native safety tests, APK signature/archive integrity, current published address and 55-site packaged catalog verified. Uses a new temporary signing key; older differently signed installations must be uninstalled first (clears local app data).

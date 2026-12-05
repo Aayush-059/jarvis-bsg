@@ -2,6 +2,16 @@ package com.jarvis.app;
 public final class PhonePolicyTest {
   static void check(boolean value) { if (!value) throw new AssertionError(); }
   public static void main(String[] args) {
+    BridgeState bridge = new BridgeState();
+    check(bridge.shouldOffer(true));
+    check(!bridge.shouldOffer(false));
+    // A missed offer before login must not prevent later signed-in connection.
+    check(bridge.shouldOffer(true));
+    bridge.received();
+    check(!bridge.shouldOffer(true));
+    bridge.reset();
+    check(bridge.shouldOffer(true));
+    check(!bridge.shouldOffer(false));
     check(AppOpeningPolicy.matches("YouTube", "YouTube"));
     check(AppOpeningPolicy.matches("my app", "My-App"));
     check(!AppOpeningPolicy.matches("YouTube", "YouTube Fake"));
